@@ -1,0 +1,259 @@
+대화가 길어졌을 때 문맥을 다시 잡아주기 위해 보관해 두실 수 있도록, 초반에 공유해 주신 코드·로그·목차·답변 내용을 깔끔하게 정리했습니다. 필요하실 때 아래 내용을 그대로 복사해서 붙여넣어 주시면 됩니다.
+
+---
+
+### [프로젝트 문맥 및 코드·데이터 요약]
+
+**1. 프로젝트 개요 및 현재 상태**
+
+* **주제:** 웹캠 기반 실시간 영어 정적 지문자(ASL 알파벳 A~Z, 26자) 인식 AI 구현
+* **개발 과정:** 캐글(Kaggle) 데이터셋으로 1차 학습 후 웹캠 테스트에서 **M, N, T** 오인식 문제 발견 → 웹캠에서 직접 촬영한 M, N, T 데이터를 추가 수집·증강하여 2차 재학습을 진행해 인식률을 대폭 개선함.
+* **진행 방식:** 보고서 목차(1장~9장)에 따라 파트별로 내용을 채워가며 작성 중 (현재 1장 서론 작성 완료).
+
+**2. 보고서 전체 목차**
+
+* **1. 서론:** 1.1 수어와 지문자 / 1.2 프로젝트 배경 및 목적 / 1.3 프로젝트 개요 / 1.4 보고서 구성
+* **2. 시스템 개요:** 2.1 전체 시스템 구조 / 2.2 사용 기술 및 개발 환경
+* **3. 데이터셋 및 전처리:** 3.1 Kaggle 데이터셋 / 3.2 MediaPipe 손 랜드마크 추출 / 3.3 좌표 정규화
+* **4. 1차 모델 구현:** 4.1 모델 구조(MLP) / 4.2 학습 과정 / 4.3 1차 학습 결과
+* **5. 문제 발생 (웹캠 테스트):** 5.1 실시간 테스트 환경 / 5.2 특정 알파벳 오분류 현상 (M, N, T)
+* **6. 원인 분석:** 6.1 데이터 편향 및 환경 차이 / 6.2 정적 랜드마크 기반 분류의 한계 (M, N, T의 손가락 접힘 구조 유사성)
+* **7. 해결 방법 (데이터 보완 및 재학습):** 7.1 추가 데이터 수집 / 7.2 데이터 증강 및 통합 학습
+* **8. 결과 분석:** 8.1 데이터 변화에 따른 성능 비교 / 8.2 혼동 행렬 및 클래스별 정확도 / 8.3 최종 테스트 성능 / 8.4 실시간 웹캠 확인
+* **9. 결론:** 9.1 프로젝트 의의 / 9.2 한계점 및 향후 개선 방향
+
+**3. 파일별 핵심 코드 로직 및 파라미터**
+
+* **`train.py` (1차 학습 모델):**
+* **데이터:** Kaggle 데이터셋 (`MAX_SAMPLES_PER_CLASS = 300`, 전체 26개 클래스, `test_size=0.2`, `random_state=42`).
+* **전처리:** MediaPipe `HandLandmarker` (`hand_landmarker.task`)로 21개 관절 3D 좌표(63차원) 추출 → 손목(0번) 기준 상대 좌표화 → 최대 거리(L2 norm)로 나누어 스케일 정규화.
+* **모델:** `MLPClassifier(hidden_layer_sizes=(128, 64), activation='relu', solver='adam', max_iter=300, early_stopping=True)` → 결과를 `handmodel.pkl`로 저장.
+
+
+* **`moredata.py` (웹캠 데이터 추가 수집 도구):**
+* 웹캠으로 특정 라벨(`M`, `N`, `T` 등)의 손 랜드마크를 촬영하여 정규화 후 `custom_data.npz`에 누적 저장 (현재 M, N, T 각 50장씩 수집됨).
+
+
+* **`train2.py` (2차 재학습 모델):**
+* **데이터 구성:** Kaggle 데이터(`MAX_SAMPLES_PER_CLASS = 1000`) + 직접 수집한 `custom_data.npz`(M, N, T 각 50장 중 40장 학습, 10장 자체 평가용 분리).
+* **데이터 증강:** 자체 학습 데이터(각 40장)에 가우시안 노이즈(`NOISE_STD = 0.005`)를 추가해 `K = 5`배 복제하여 총 600장(클래스당 200장)으로 확장 후 Kaggle 학습 데이터와 병합.
+* **모델:** 1차와 동일한 MLP 구조(`128-64`)로 학습 후 `handmodel2.pkl`로 저장.
+
+
+* **`webcam.py` (실시간 웹캠 추론):**
+* OpenCV(`cv2`)로 웹캠 프레임 캡처(좌우 반전) → MediaPipe 실시간 랜드마크 추출 및 정규화 → 학습된 `.pkl` 모델로 `predict_proba` 추론 → 화면 좌상단에 예측 알파벳, 확률(%), 손 랜드마크 스켈레톤 시각화.
+
+
+
+**4. 터미널 실행 로그 및 실험 결과 수치**
+
+* **1차 모델 (`train.py`) 결과:**
+* 총 26개 클래스 추출 완료. (※ 1차 모델의 최종 Kaggle 테스트 정확도 수치는 추후 4.3절 작성 시 재실행하여 확인 예정)
+* 실제 웹캠 테스트 시 **N 모양을 취했으나 M으로 90% 이상 확률로 오인식**되는 현상 등 M, N, T 혼동 발생.
+
+
+* **2차 모델 (`train2.py`) 실행 결과:**
+* Kaggle 데이터 1000개씩 로드 완료 / Custom 데이터 M: 50장, N: 50장, T: 50장 로드.
+* Custom 데이터 분리: 학습용 120개, 평가용 30개.
+* 최종 학습 데이터: 19,534개 / Kaggle 평가 데이터: 4,734개.
+* **Kaggle 평가 정확도: `98.01%**`
+* **자체 평가 정확도 변화 (M, N, T 30장 기준):** **기존 모델 `63.3%` → 새 모델 `96.7%**`
+* **실제 웹캠 체감 결과:** `handmodel2.pkl` 적용 후 실시간 웹캠에서도 특히 M과 N의 구분 정확도가 크게 향상됨.
+
+
+
+---
+
+### [추가 정보가 필요할 때 파일별로 요청해야 할 항목]
+
+보고서 작성 중 구체적인 수치나 근거가 필요할 때, 제가 아래 파일들의 내용을 요청드리면 확인해서 알려주시면 됩니다.
+
+* **`train.py` 관련 (4장 1차 모델 구현 시 필요):**
+* `train.py` 재실행 시 터미널에 출력되는 **1차 모델의 최종 테스트 정확도(%)** 및 **클래스별 유효 샘플 수**.
+
+
+* **`train2.py` 관련 (7장 해결 방법 및 8장 결과 분석 시 필요):**
+* **혼동 행렬(Confusion Matrix) 또는 클래스별 정밀도/재현율:** 8.2절 작성을 위해 `train2.py`에 `classification_report`나 `confusion_matrix` 출력을 추가해 돌린 결과 (특히 M, N, T의 오분류 감소 수치).
+* **증강 배수(`K=5`) 및 노이즈(`0.005`) 설정 근거:** 하이퍼파라미터 튜닝 과정에서 다른 값과 비교한 기록이 있다면 해당 수치.
+
+
+* **`webcam.py` 및 화면 캡처 관련 (5장 문제 발생 및 8.4절 실시간 확인 시 필요):**
+* 5.2절(오분류 현상)과 8.4절(실시간 웹캠 확인)에 들어갈 **실제 웹캠 실행 캡처 이미지(스크린샷)의 묘사** (예: 1차 모델에서 N을 취했을 때 화면에 `M (94.2%)`로 떴던 구체적 수치, 2차 모델에서 정상 인식될 때의 신뢰도 수치).
+
+
+* **`moredata.py` 및 `custom_data.npz` 관련 (7.1절 추가 데이터 수집 시 필요):**
+* 웹캠으로 M, N, T 각 50장을 촬영할 때 **어떤 조건으로 찍었는지** (예: 손의 거리 변화, 각도 변화, 조명 환경 등 다양성을 주기 위해 취한 촬영 방식).
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+PS C:\Users\iyeeu\Desktop\2학년 2학기\인공지능\ai-final-exam> & 'C:\Users\iyeeu\AppData\Local\Python\pythoncore-3.14-64\python.exe' '"c:/Users/iyeeu/Desktop/2학년 2학기/인공지능/ai-final-exam/train.py"'
+INFO: [environment.cc:36] Creating LiteRT environment with options
+INFO: [accelerator_registry.cc:54] RegisterAccelerator: ptr=0000021726D4FA70, name=CpuAccelerator
+INFO: [cpu_registry.cc:75] XNNPACK CPU accelerator registered.
+INFO: [compiled_model.cc:1022] Flatbuffer model initialized directly from incoming litert model.
+INFO: Created TensorFlow Lite XNNPACK delegate for CPU.
+INFO: [environment.cc:36] Creating LiteRT environment with options
+INFO: [accelerator_registry.cc:54] RegisterAccelerator: ptr=00000217295A64A0, name=CpuAccelerator
+INFO: [cpu_registry.cc:75] XNNPACK CPU accelerator registered.
+INFO: [compiled_model.cc:1022] Flatbuffer model initialized directly from incoming litert model.
+10장 간격으로 클래스당 300장 데이터 추출 시작...
+WARNING: Logging before InitGoogle() is written to STDERR
+W0000 00:00:1796652657.217578   15304 inference_runner_litert.cc:1433] Input tensor memory is not aligned according to LiteRt's memory alignment requirements. Reallocating memory and copying data.
+W0000 00:00:1796652657.252507   20944 landmark_projection_calculator.cc:81] Using NORM_RECT without IMAGE_DIMENSIONS is only supported for the square ROI. Provide IMAGE_DIMENSIONS or use PROJECTION_MATRIX.
+ [ 1/26] 'A' 완료: 300장 중 226장 인식 (증강 포함 452개)
+ [ 2/26] 'B' 완료: 300장 중 225장 인식 (증강 포함 450개)
+ [ 3/26] 'C' 완료: 300장 중 204장 인식 (증강 포함 408개)
+ [ 4/26] 'D' 완료: 300장 중 257장 인식 (증강 포함 514개)
+ [ 5/26] 'E' 완료: 300장 중 234장 인식 (증강 포함 468개)
+ [ 6/26] 'F' 완료: 300장 중 293장 인식 (증강 포함 586개)
+ [ 7/26] 'G' 완료: 300장 중 253장 인식 (증강 포함 506개)
+ [ 8/26] 'H' 완료: 300장 중 239장 인식 (증강 포함 478개)
+ [ 9/26] 'I' 완료: 300장 중 248장 인식 (증강 포함 496개)
+ [10/26] 'J' 완료: 300장 중 267장 인식 (증강 포함 534개)
+ [11/26] 'K' 완료: 300장 중 274장 인식 (증강 포함 548개)
+ [12/26] 'L' 완료: 300장 중 258장 인식 (증강 포함 516개)
+ [13/26] 'M' 완료: 300장 중 179장 인식 (증강 포함 358개)
+ [14/26] 'N' 완료: 300장 중 152장 인식 (증강 포함 304개)
+ [15/26] 'O' 완료: 300장 중 229장 인식 (증강 포함 458개)
+ [16/26] 'P' 완료: 300장 중 209장 인식 (증강 포함 418개)
+ [17/26] 'Q' 완료: 300장 중 221장 인식 (증강 포함 442개)
+ [18/26] 'R' 완료: 300장 중 261장 인식 (증강 포함 522개)
+ [19/26] 'S' 완료: 300장 중 266장 인식 (증강 포함 532개)
+ [20/26] 'T' 완료: 300장 중 237장 인식 (증강 포함 474개)
+ [21/26] 'U' 완료: 300장 중 257장 인식 (증강 포함 514개)
+ [22/26] 'V' 완료: 300장 중 257장 인식 (증강 포함 514개)
+ [23/26] 'W' 완료: 300장 중 252장 인식 (증강 포함 504개)
+ [24/26] 'X' 완료: 300장 중 226장 인식 (증강 포함 452개)
+ [25/26] 'Y' 완료: 300장 중 260장 인식 (증강 포함 520개)
+ [26/26] 'Z' 완료: 300장 중 239장 인식 (증강 포함 478개)
+INFO: [accelerator_registry.cc:43] DestroyAccelerator: ptr=0000021726D4FA70, name=CpuAccelerator
+INFO: [accelerator_registry.cc:43] DestroyAccelerator: ptr=00000217295A64A0, name=CpuAccelerator
+
+총 12446개 샘플로 신경망(MLP) 모델 학습 중...
+최종 테스트 정확도: 97.67%
+
+모델 저장 완료! 바로 기존 2_webcam_test.py를 실행해 보세요.
+PS C:\Users\iyeeu\Desktop\2학년 2학기\인공지능\ai-final-exam> 
+
+
+
+
+
+
+
+
+
+
+
+
+PS C:\Users\iyeeu\Desktop\2학년 2학기\인공지능\ai-final-exam> & 'C:\Users\iyeeu\AppData\Local\Python\pythoncore-3.14-64\python.exe' '"c:/Users/iyeeu/Desktop/2학년 2학기/인공지능/ai-final-exam/train2.py"'
+INFO: [environment.cc:36] Creating LiteRT environment with options
+INFO: [accelerator_registry.cc:54] RegisterAccelerator: ptr=000001E7B797B2D0, name=CpuAccelerator
+INFO: [cpu_registry.cc:75] XNNPACK CPU accelerator registered.
+INFO: [compiled_model.cc:1022] Flatbuffer model initialized directly from incoming litert model.
+INFO: Created TensorFlow Lite XNNPACK delegate for CPU.
+INFO: [environment.cc:36] Creating LiteRT environment with options
+INFO: [accelerator_registry.cc:54] RegisterAccelerator: ptr=000001E7B797C6B0, name=CpuAccelerator
+INFO: [cpu_registry.cc:75] XNNPACK CPU accelerator registered.
+INFO: [compiled_model.cc:1022] Flatbuffer model initialized directly from incoming litert model.
+Kaggle 데이터 추출 시작 (3장 간격, 클래스당 최대 1000장)
+시간이 몇 분 걸릴 수 있습니다. 한 번 추출하면 다음부터는 바로 불러옵니다.
+
+WARNING: Logging before InitGoogle() is written to STDERR
+W0000 00:00:1796616308.013678   18888 inference_runner_litert.cc:1433] Input tensor memory is not aligned according to LiteRt's memory alignment requirements. Reallocating memory and copying data.
+W0000 00:00:1796616308.129642    5564 landmark_projection_calculator.cc:81] Using NORM_RECT without IMAGE_DIMENSIONS is only supported for the square ROI. Provide IMAGE_DIMENSIONS or use PROJECTION_MATRIX.
+ [ 1/26] 'A': 1000장 중 762장 인식
+ [ 2/26] 'B': 1000장 중 750장 인식
+ [ 3/26] 'C': 1000장 중 700장 인식
+ [ 4/26] 'D': 1000장 중 853장 인식
+ [ 5/26] 'E': 1000장 중 780장 인식
+ [ 6/26] 'F': 1000장 중 964장 인식
+ [ 7/26] 'G': 1000장 중 852장 인식
+ [ 8/26] 'H': 1000장 중 819장 인식
+ [ 9/26] 'I': 1000장 중 817장 인식
+ [10/26] 'J': 1000장 중 885장 인식
+ [11/26] 'K': 1000장 중 917장 인식
+ [12/26] 'L': 1000장 중 862장 인식
+ [13/26] 'M': 1000장 중 638장 인식
+ [14/26] 'N': 1000장 중 493장 인식
+ [15/26] 'O': 1000장 중 782장 인식
+ [16/26] 'P': 1000장 중 701장 인식
+ [17/26] 'Q': 1000장 중 743장 인식
+ [18/26] 'R': 1000장 중 872장 인식
+ [19/26] 'S': 1000장 중 882장 인식
+ [20/26] 'T': 1000장 중 802장 인식
+ [21/26] 'U': 1000장 중 853장 인식
+ [22/26] 'V': 1000장 중 872장 인식
+ [23/26] 'W': 1000장 중 838장 인식
+ [24/26] 'X': 1000장 중 751장 인식
+ [25/26] 'Y': 1000장 중 877장 인식
+ [26/26] 'Z': 1000장 중 801장 인식
+
+좌표 저장 완료: saved_model\kaggle_features_step3_max1000.npz
+
+내 사진 불러오는 중...
+INFO: [accelerator_registry.cc:43] DestroyAccelerator: ptr=000001E7B797B2D0, name=CpuAccelerator
+INFO: [accelerator_registry.cc:43] DestroyAccelerator: ptr=000001E7B797C6B0, name=CpuAccelerator
+
+===== 데이터 구성 =====
+Kaggle 학습용 : 33384개 (반전 포함)
+Kaggle 평가용 : 8348개
+내 사진 학습용: 원본 120장 -> 반전 포함 240개
+내 사진 평가용: 30장 (M41, M42, M43, M44, M45, M46, M47, M48, M49, M50, N41, N42, N43, N44, N45, N46, N47, N48, N49, N50, T41, T42, T43, T44, T45, T46, T47, T48, T49, T50)
+
+[기존 모델 sign_model.pkl] 내 평가용 사진 정확도: 63.3% (19/30)
+   M: 10/10
+   N: 1/10  오인식: Mx9
+   T: 8/10  오인식: Zx1, Xx1
+
+===== 학습: 내 사진 0배 복제 (총 33384개) =====
+Kaggle 평가용 정확도: 98.28%
+   클래스별 정확도(%) A:99 B:100 C:99 D:99 E:98 F:100 G:100 H:98 I:100 J:100 K:99 L:100 M:95 N:96 O:99 P:96 Q:98 R:95 S:99 T:98 U:97 V:99 W:98 X:95 Y:99 Z:98
+
+[K=0] 내 평가용 사진 정확도: 90.0% (27/30)
+   M: 10/10
+   N: 7/10  오인식: Mx3
+   T: 10/10
+
+===== 학습: 내 사진 5배 복제 (총 34584개) =====
+Kaggle 평가용 정확도: 98.01%
+   클래스별 정확도(%) A:99 B:100 C:99 D:99 E:98 F:99 G:99 H:98 I:99 J:100 K:98 L:100 M:92 N:94 O:100 P:98 Q:97 R:95 S:99 T:98 U:96 V:99 W:99 X:95 Y:99 Z:97
+
+[K=5] 내 평가용 사진 정확도: 96.7% (29/30)
+   M: 10/10
+   N: 9/10  오인식: Mx1
+   T: 10/10
+
+===== 학습: 내 사진 10배 복제 (총 35784개) =====
+Kaggle 평가용 정확도: 98.06%
+   클래스별 정확도(%) A:99 B:100 C:98 D:99 E:97 F:99 G:99 H:98 I:99 J:99 K:98 L:100 M:96 N:93 O:100 P:98 Q:98 R:98 S:99 T:98 U:95 V:97 W:99 X:95 Y:99 Z:97
+
+[K=10] 내 평가용 사진 정확도: 96.7% (29/30)
+   M: 10/10
+   N: 9/10  오인식: Mx1
+   T: 10/10
+
+===== 요약 (보고서 표용) =====
+내 사진 복제 배수             Kaggle 평가         내 사진 평가
+기존 모델                          -           63.3%
+K=0 (내 사진 없음)             98.28%           90.0%
+K=5                       98.01%           96.7%
+K=10                      98.06%           96.7%
+
+K=5 모델을 저장했습니다: saved_model\handmodel2.pkl
+webcam.py 의 모델 경로를 handmodel2.pkl 로 바꾸면 새 모델을 확인할 수 있습니다.
